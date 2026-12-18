@@ -9,6 +9,7 @@ import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClientError
+from jwt.exceptions import InvalidKeyError, PyJWKSetError
 
 from app.config import get_settings
 
@@ -93,6 +94,11 @@ def _get_verification_key(token: str) -> str:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Insecure JWKS redirect blocked",
             ) from exc
+        except PyJWKSetError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Malformed JWKS response",
+            ) from exc
         except PyJWKClientError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -126,6 +132,11 @@ def validate_jwt_token(token: str) -> dict[str, Any]:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Token is missing required claim: {exc.claim}",
+        ) from exc
+    except InvalidKeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="JWT verification key is invalid",
         ) from exc
     except jwt.InvalidTokenError as exc:
         raise HTTPException(

@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from jwt import PyJWKClientError
+from jwt.exceptions import PyJWKSetError
 
 from app.auth import InsecureJwksRedirectError, _SafePyJWKClient
 from app.main import create_app
@@ -300,3 +301,36 @@ def test_safe_jwks_client_normalizes_url_errors(monkeypatch: pytest.MonkeyPatch)
 
     with pytest.raises(PyJWKClientError, match="Unable to fetch or parse JWKS data"):
         client.fetch_data()
+
+
+def test_invalid_static_public_key_returns_503(monkeypatch) -> None:
+    monkeypatch.setenv("JWT_ISSUER", "https://issuer.example.com")
+    monkeypatch.setenv("JWT_AUDIENCE", "agenttrust-api")
+    monkeypatch.setenv("JWT_PUBLIC_KEY", "not-a-valid-public-key")
+    monkeypatch.setenv("JWT_ALGORITHM", "RS256")
+    monkeypatch.setattr("app.auth.jwt.decode", lambda *args, **kwargs: (_ for _ in ()).throw(jwt.InvalidKeyError("bad key")))
+
+    client = TestClient(create_app())
+    response = client.get("/api/whoami", headers={"Authorization": "Bearer header.payload.sig"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "JWT verification key is invalid"
+
+
+def test_malformed_jwks_set_returns_503(monkeypatch) -> None:
+    class _FakeJwksClient:
+        def get_signing_key_from_jwt(self, _token: str):
+            raise PyJWKSetError("malformed jwks set")
+
+    monkeypatch.delenv("JWT_PUBLIC_KEY", raising=False)
+    monkeypatch.setenv("JWT_JWKS_URL", "https://issuer.example.com/.well-known/jwks.json")
+    monkeypatch.setenv("JWT_ISSUER", "https://issuer.example.com")
+    monkeypatch.setenv("JWT_AUDIENCE", "agenttrust-api")
+    monkeypatch.setenv("JWT_ALGORITHM", "RS256")
+    monkeypatch.setattr("app.auth._jwks_client", lambda _url, _enforce_https: _FakeJwksClient())
+
+    client = TestClient(create_app())
+    response = client.get("/api/whoami", headers={"Authorization": "Bearer header.payload.sig"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Malformed JWKS response"
