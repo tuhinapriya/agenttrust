@@ -3,5 +3,6 @@ __pycache__/
 *.pyc
 .env
 agenttrust.db
+agenttrust.egg-info/
 .pytest_cache/
 .ruff_cache/
