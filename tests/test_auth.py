@@ -4,6 +4,7 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+from jwt import PyJWKClientError
 
 from app.main import create_app
 
@@ -174,3 +175,41 @@ def test_missing_verification_configuration_returns_503(monkeypatch) -> None:
     response = client.get("/api/whoami", headers={"Authorization": "Bearer fake-token"})
 
     assert response.status_code == 503
+
+
+def test_malformed_token_in_jwks_mode_returns_401(monkeypatch) -> None:
+    class _FakeJwksClient:
+        def get_signing_key_from_jwt(self, _token: str):
+            raise jwt.DecodeError("Not enough segments")
+
+    monkeypatch.delenv("JWT_PUBLIC_KEY", raising=False)
+    monkeypatch.setenv("JWT_JWKS_URL", "https://issuer.example.com/.well-known/jwks.json")
+    monkeypatch.setenv("JWT_ISSUER", "https://issuer.example.com")
+    monkeypatch.setenv("JWT_AUDIENCE", "agenttrust-api")
+    monkeypatch.setenv("JWT_ALGORITHM", "RS256")
+    monkeypatch.setattr("app.auth._jwks_client", lambda _url: _FakeJwksClient())
+
+    client = TestClient(create_app())
+    response = client.get("/api/whoami", headers={"Authorization": "Bearer malformed.jwt"})
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Invalid token"
+
+
+def test_jwks_resolution_failure_returns_503(monkeypatch) -> None:
+    class _FakeJwksClient:
+        def get_signing_key_from_jwt(self, _token: str):
+            raise PyJWKClientError("jwks unavailable")
+
+    monkeypatch.delenv("JWT_PUBLIC_KEY", raising=False)
+    monkeypatch.setenv("JWT_JWKS_URL", "https://issuer.example.com/.well-known/jwks.json")
+    monkeypatch.setenv("JWT_ISSUER", "https://issuer.example.com")
+    monkeypatch.setenv("JWT_AUDIENCE", "agenttrust-api")
+    monkeypatch.setenv("JWT_ALGORITHM", "RS256")
+    monkeypatch.setattr("app.auth._jwks_client", lambda _url: _FakeJwksClient())
+
+    client = TestClient(create_app())
+    response = client.get("/api/whoami", headers={"Authorization": "Bearer header.payload.sig"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Unable to resolve signing key from JWKS"

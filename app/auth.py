@@ -23,6 +23,11 @@ def _get_verification_key(token: str) -> str:
     if settings.jwt_jwks_url:
         try:
             return _jwks_client(settings.jwt_jwks_url).get_signing_key_from_jwt(token).key
+        except jwt.DecodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token",
+            ) from exc
         except PyJWKClientError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
