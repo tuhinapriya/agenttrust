@@ -1,6 +1,7 @@
 import json
 from functools import lru_cache
 from typing import Annotated, Any
+from urllib.error import URLError
 from urllib.parse import urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -12,6 +13,7 @@ from jwt import PyJWKClientError
 from app.config import get_settings
 
 security = HTTPBearer(auto_error=False)
+JWKS_FETCH_TIMEOUT_SECONDS = 5.0
 
 
 class InsecureJwksRedirectError(RuntimeError):
@@ -56,8 +58,15 @@ class _SafePyJWKClient(jwt.PyJWKClient):
                 "JWKS URL must use HTTPS when ENFORCE_HTTPS_JWKS is true."
             )
 
-        with _build_secure_jwks_opener(enforce_https=self._enforce_https).open(self.uri) as response:
-            return json.load(response)
+        try:
+            with _build_secure_jwks_opener(enforce_https=self._enforce_https).open(
+                self.uri, timeout=JWKS_FETCH_TIMEOUT_SECONDS
+            ) as response:
+                return json.load(response)
+        except InsecureJwksRedirectError:
+            raise
+        except (URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError) as exc:
+            raise PyJWKClientError("Unable to fetch or parse JWKS data") from exc
 
 
 @lru_cache(maxsize=8)

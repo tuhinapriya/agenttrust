@@ -1,4 +1,6 @@
+import io
 import time
+from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 import jwt
@@ -8,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from jwt import PyJWKClientError
 
+from app.auth import InsecureJwksRedirectError, _SafePyJWKClient
 from app.main import create_app
 
 
@@ -218,7 +221,7 @@ def test_jwks_resolution_failure_returns_503(monkeypatch) -> None:
 
 
 def test_jwks_https_redirect_downgrade_is_blocked() -> None:
-    from app.auth import InsecureJwksRedirectError, _HttpsOnlyRedirectHandler
+    from app.auth import _HttpsOnlyRedirectHandler
 
     handler = _HttpsOnlyRedirectHandler(enforce_https=True)
     request = Request("https://issuer.example.com/.well-known/jwks.json")
@@ -232,3 +235,68 @@ def test_jwks_https_redirect_downgrade_is_blocked() -> None:
             headers={"Location": "http://issuer.example.com/jwks"},
             newurl="http://issuer.example.com/jwks",
         )
+
+
+def test_safe_jwks_client_normalizes_http_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _FailingOpener:
+        def open(self, _url: str, *, timeout: float):
+            assert timeout == 5.0
+            raise HTTPError(_url, 503, "service unavailable", hdrs=None, fp=None)
+
+    monkeypatch.setattr("app.auth._build_secure_jwks_opener", lambda enforce_https: _FailingOpener())
+    client = _SafePyJWKClient("https://issuer.example.com/jwks", enforce_https=True)
+
+    with pytest.raises(PyJWKClientError, match="Unable to fetch or parse JWKS data"):
+        client.fetch_data()
+
+
+def test_safe_jwks_client_normalizes_invalid_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Response:
+        def __enter__(self):
+            return io.StringIO("{not-json")
+
+        def __exit__(self, _exc_type, _exc, _tb):
+            return False
+
+    class _Opener:
+        def open(self, _url: str, *, timeout: float):
+            assert timeout == 5.0
+            return _Response()
+
+    monkeypatch.setattr("app.auth._build_secure_jwks_opener", lambda enforce_https: _Opener())
+    client = _SafePyJWKClient("https://issuer.example.com/jwks", enforce_https=True)
+
+    with pytest.raises(PyJWKClientError, match="Unable to fetch or parse JWKS data"):
+        client.fetch_data()
+
+
+def test_jwks_insecure_redirect_maps_to_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _FakeJwksClient:
+        def get_signing_key_from_jwt(self, _token: str):
+            raise InsecureJwksRedirectError("downgrade redirect blocked")
+
+    monkeypatch.delenv("JWT_PUBLIC_KEY", raising=False)
+    monkeypatch.setenv("JWT_JWKS_URL", "https://issuer.example.com/.well-known/jwks.json")
+    monkeypatch.setenv("JWT_ISSUER", "https://issuer.example.com")
+    monkeypatch.setenv("JWT_AUDIENCE", "agenttrust-api")
+    monkeypatch.setenv("JWT_ALGORITHM", "RS256")
+    monkeypatch.setattr("app.auth._jwks_client", lambda _url, _enforce_https: _FakeJwksClient())
+
+    client = TestClient(create_app())
+    response = client.get("/api/whoami", headers={"Authorization": "Bearer header.payload.sig"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Insecure JWKS redirect blocked"
+
+
+def test_safe_jwks_client_normalizes_url_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _FailingOpener:
+        def open(self, _url: str, *, timeout: float):
+            assert timeout == 5.0
+            raise URLError("timed out")
+
+    monkeypatch.setattr("app.auth._build_secure_jwks_opener", lambda enforce_https: _FailingOpener())
+    client = _SafePyJWKClient("https://issuer.example.com/jwks", enforce_https=True)
+
+    with pytest.raises(PyJWKClientError, match="Unable to fetch or parse JWKS data"):
+        client.fetch_data()
