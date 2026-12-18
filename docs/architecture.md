@@ -16,7 +16,7 @@
    - SQLAlchemy tables for agent/task/tool-grant/audit records.
    - Current endpoints do not yet persist policy decisions.
 5. **UI concept (`frontend_static/index.html`)**
-   - Static mock control room for request and audit visualization.
+   - Static control room concept for request and audit visualization.
 
 ## Request flow
 
