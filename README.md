@@ -31,9 +31,15 @@ python3.11 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e '.[dev]'
+# Optional PostgreSQL driver:
+# python -m pip install -e '.[dev,postgres]'
 ```
 
 Copy `.env.example` to `.env` and configure identity settings.
+
+If `DATABASE_URL` is PostgreSQL, use `postgresql+psycopg://...` and install the optional
+`postgres` extra. The app raises an explicit startup error when PostgreSQL is configured
+without the `psycopg` driver.
 
 ## Run
 

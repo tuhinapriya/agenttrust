@@ -1,5 +1,6 @@
 from collections.abc import Generator
 from functools import lru_cache
+from importlib.util import find_spec
 
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
@@ -16,9 +17,21 @@ def _engine_connect_args(database_url: str) -> dict[str, bool]:
     return {}
 
 
+def _ensure_postgres_driver_available(database_url: str) -> None:
+    if not database_url.startswith("postgresql"):
+        return
+    if find_spec("psycopg") is None:
+        raise RuntimeError(
+            "PostgreSQL requires psycopg. Install optional dependency with "
+            "`python -m pip install -e '.[postgres]'` "
+            "and use a SQLAlchemy URL like postgresql+psycopg://user:pass@host/dbname."
+        )
+
+
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
     settings = get_settings()
+    _ensure_postgres_driver_available(settings.database_url)
     return create_engine(settings.database_url, connect_args=_engine_connect_args(settings.database_url))
 
 
