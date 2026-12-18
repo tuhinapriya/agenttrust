@@ -137,3 +137,40 @@ def test_expired_token_is_rejected(monkeypatch) -> None:
     response = client.get("/api/whoami", headers={"Authorization": f"Bearer {token}"})
 
     assert response.status_code == 401
+
+
+def test_missing_subject_claim_is_rejected(monkeypatch) -> None:
+    private_pem, public_pem = _build_rsa_keypair()
+    monkeypatch.setenv("JWT_ISSUER", "https://issuer.example.com")
+    monkeypatch.setenv("JWT_AUDIENCE", "agenttrust-api")
+    monkeypatch.setenv("JWT_PUBLIC_KEY", public_pem.decode())
+    monkeypatch.setenv("JWT_ALGORITHM", "RS256")
+
+    token = jwt.encode(
+        {
+            "iss": "https://issuer.example.com",
+            "aud": "agenttrust-api",
+            "exp": int(time.time()) + 300,
+        },
+        private_pem,
+        algorithm="RS256",
+    )
+
+    client = TestClient(create_app())
+    response = client.get("/api/whoami", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 401
+    assert "missing required claim" in response.json()["detail"].lower()
+
+
+def test_missing_verification_configuration_returns_503(monkeypatch) -> None:
+    monkeypatch.delenv("JWT_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("JWT_JWKS_URL", raising=False)
+    monkeypatch.setenv("JWT_ISSUER", "https://issuer.example.com")
+    monkeypatch.setenv("JWT_AUDIENCE", "agenttrust-api")
+    monkeypatch.setenv("JWT_ALGORITHM", "RS256")
+
+    client = TestClient(create_app())
+    response = client.get("/api/whoami", headers={"Authorization": "Bearer fake-token"})
+
+    assert response.status_code == 503

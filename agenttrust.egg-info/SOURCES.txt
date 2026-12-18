@@ -13,4 +13,5 @@ app/main.py
 app/models.py
 tests/test_auth.py
 tests/test_config.py
+tests/test_db.py
 tests/test_health.py
