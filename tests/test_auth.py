@@ -1,6 +1,8 @@
 import time
+from urllib.request import Request
 
 import jwt
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
@@ -187,7 +189,7 @@ def test_malformed_token_in_jwks_mode_returns_401(monkeypatch) -> None:
     monkeypatch.setenv("JWT_ISSUER", "https://issuer.example.com")
     monkeypatch.setenv("JWT_AUDIENCE", "agenttrust-api")
     monkeypatch.setenv("JWT_ALGORITHM", "RS256")
-    monkeypatch.setattr("app.auth._jwks_client", lambda _url: _FakeJwksClient())
+    monkeypatch.setattr("app.auth._jwks_client", lambda _url, _enforce_https: _FakeJwksClient())
 
     client = TestClient(create_app())
     response = client.get("/api/whoami", headers={"Authorization": "Bearer malformed.jwt"})
@@ -206,10 +208,27 @@ def test_jwks_resolution_failure_returns_503(monkeypatch) -> None:
     monkeypatch.setenv("JWT_ISSUER", "https://issuer.example.com")
     monkeypatch.setenv("JWT_AUDIENCE", "agenttrust-api")
     monkeypatch.setenv("JWT_ALGORITHM", "RS256")
-    monkeypatch.setattr("app.auth._jwks_client", lambda _url: _FakeJwksClient())
+    monkeypatch.setattr("app.auth._jwks_client", lambda _url, _enforce_https: _FakeJwksClient())
 
     client = TestClient(create_app())
     response = client.get("/api/whoami", headers={"Authorization": "Bearer header.payload.sig"})
 
     assert response.status_code == 503
     assert response.json()["detail"] == "Unable to resolve signing key from JWKS"
+
+
+def test_jwks_https_redirect_downgrade_is_blocked() -> None:
+    from app.auth import InsecureJwksRedirectError, _HttpsOnlyRedirectHandler
+
+    handler = _HttpsOnlyRedirectHandler(enforce_https=True)
+    request = Request("https://issuer.example.com/.well-known/jwks.json")
+
+    with pytest.raises(InsecureJwksRedirectError):
+        handler.redirect_request(
+            request,
+            fp=None,
+            code=302,
+            msg="Found",
+            headers={"Location": "http://issuer.example.com/jwks"},
+            newurl="http://issuer.example.com/jwks",
+        )

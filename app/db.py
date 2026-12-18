@@ -18,8 +18,15 @@ def _engine_connect_args(database_url: str) -> dict[str, bool]:
 
 
 def _ensure_postgres_driver_available(database_url: str) -> None:
-    if not database_url.startswith("postgresql"):
+    database_url_lower = database_url.lower()
+    if not database_url_lower.startswith("postgresql"):
         return
+    if not database_url_lower.startswith("postgresql+psycopg://"):
+        raise RuntimeError(
+            "PostgreSQL DATABASE_URL must start with postgresql+psycopg://. "
+            "Update configuration and install optional dependency with "
+            "`python -m pip install -e '.[postgres]'`."
+        )
     if find_spec("psycopg") is None:
         raise RuntimeError(
             "PostgreSQL requires psycopg. Install optional dependency with "

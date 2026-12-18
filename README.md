@@ -37,9 +37,9 @@ python -m pip install -e '.[dev]'
 
 Copy `.env.example` to `.env` and configure identity settings.
 
-If `DATABASE_URL` is PostgreSQL, use `postgresql+psycopg://...` and install the optional
-`postgres` extra. The app raises an explicit startup error when PostgreSQL is configured
-without the `psycopg` driver.
+If `DATABASE_URL` is PostgreSQL, use exactly `postgresql+psycopg://...` and install the optional
+`postgres` extra. Other PostgreSQL URL dialect prefixes are rejected to prevent implicit
+driver mismatch (for example `psycopg2` when only `psycopg` extra is installed).
 
 ## Run
 

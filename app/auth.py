@@ -1,5 +1,8 @@
+import json
 from functools import lru_cache
 from typing import Annotated, Any
+from urllib.parse import urljoin, urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -11,9 +14,55 @@ from app.config import get_settings
 security = HTTPBearer(auto_error=False)
 
 
+class InsecureJwksRedirectError(RuntimeError):
+    pass
+
+
+class _HttpsOnlyRedirectHandler(HTTPRedirectHandler):
+    def __init__(self, *, enforce_https: bool) -> None:
+        self.enforce_https = enforce_https
+        super().__init__()
+
+    def redirect_request(
+        self,
+        req: Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> Request | None:
+        target_url = urljoin(req.full_url, newurl)
+        if self.enforce_https and urlparse(target_url).scheme != "https":
+            raise InsecureJwksRedirectError(
+                "Blocked insecure redirect while fetching JWKS. "
+                "Keep all JWKS endpoints and redirects on HTTPS."
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _build_secure_jwks_opener(*, enforce_https: bool):
+    return build_opener(_HttpsOnlyRedirectHandler(enforce_https=enforce_https))
+
+
+class _SafePyJWKClient(jwt.PyJWKClient):
+    def __init__(self, uri: str, *, enforce_https: bool) -> None:
+        super().__init__(uri)
+        self._enforce_https = enforce_https
+
+    def fetch_data(self) -> Any:
+        if self._enforce_https and urlparse(self.uri).scheme != "https":
+            raise InsecureJwksRedirectError(
+                "JWKS URL must use HTTPS when ENFORCE_HTTPS_JWKS is true."
+            )
+
+        with _build_secure_jwks_opener(enforce_https=self._enforce_https).open(self.uri) as response:
+            return json.load(response)
+
+
 @lru_cache(maxsize=8)
-def _jwks_client(jwks_url: str) -> jwt.PyJWKClient:
-    return jwt.PyJWKClient(jwks_url)
+def _jwks_client(jwks_url: str, enforce_https: bool) -> jwt.PyJWKClient:
+    return _SafePyJWKClient(jwks_url, enforce_https=enforce_https)
 
 
 def _get_verification_key(token: str) -> str:
@@ -22,11 +71,18 @@ def _get_verification_key(token: str) -> str:
         return settings.jwt_public_key
     if settings.jwt_jwks_url:
         try:
-            return _jwks_client(settings.jwt_jwks_url).get_signing_key_from_jwt(token).key
+            return _jwks_client(
+                settings.jwt_jwks_url, settings.enforce_https_jwks
+            ).get_signing_key_from_jwt(token).key
         except jwt.DecodeError as exc:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid token",
+            ) from exc
+        except InsecureJwksRedirectError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Insecure JWKS redirect blocked",
             ) from exc
         except PyJWKClientError as exc:
             raise HTTPException(

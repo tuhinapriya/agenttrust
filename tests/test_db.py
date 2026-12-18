@@ -21,3 +21,8 @@ def test_postgres_dependency_error_is_actionable(monkeypatch: pytest.MonkeyPatch
 def test_sqlite_does_not_require_postgres_driver(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("app.db.find_spec", lambda _: None)
     _ensure_postgres_driver_available("sqlite:///./agenttrust.db")
+
+
+def test_postgres_non_psycopg_dialect_is_rejected() -> None:
+    with pytest.raises(RuntimeError, match=r"postgresql\+psycopg://"):
+        _ensure_postgres_driver_available("postgresql+psycopg2://user:pass@localhost/dbname")

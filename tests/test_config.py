@@ -65,3 +65,17 @@ def test_rejects_insecure_jwks_url_when_https_is_enforced(monkeypatch: pytest.Mo
 
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_rejects_postgres_url_without_psycopg_dialect(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost/dbname")
+
+    with pytest.raises(ValidationError, match=r"postgresql\+psycopg://"):
+        Settings()
+
+
+def test_accepts_postgres_url_with_psycopg_dialect(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://user:pass@localhost/dbname")
+    settings = Settings()
+
+    assert settings.database_url == "postgresql+psycopg://user:pass@localhost/dbname"

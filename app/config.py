@@ -30,8 +30,18 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_security_configuration(self) -> "Settings":
-        if not (self.database_url.startswith("sqlite://") or "://" in self.database_url):
+        database_url_lower = self.database_url.lower()
+        if not (database_url_lower.startswith("sqlite://") or "://" in database_url_lower):
             raise ValueError("DATABASE_URL must be a SQLAlchemy URL")
+
+        if database_url_lower.startswith("postgresql") and not database_url_lower.startswith(
+            "postgresql+psycopg://"
+        ):
+            raise ValueError(
+                "PostgreSQL requires DATABASE_URL to start with "
+                "'postgresql+psycopg://'. Install optional dependency with "
+                "`python -m pip install -e '.[postgres]'`."
+            )
 
         if self.jwt_public_key and self.jwt_jwks_url:
             raise ValueError("Configure only one of JWT_PUBLIC_KEY or JWT_JWKS_URL")
